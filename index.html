@@ -170,6 +170,22 @@
       </div>
     </div>
 
+    <!-- 一覧絞り込みフィルターボタン -->
+    <div id="summaryFilters" class="d-flex flex-wrap gap-1 mb-2" style="display:none;">
+      <button type="button" class="btn btn-sm btn-dark filter-btn active" data-filter="actionRequired">
+        無断・期限後のみ
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-danger filter-btn" data-filter="unexcusedOnly">
+        無断のみ
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-warning text-dark filter-btn" data-filter="overdueOnly">
+        期限後連絡のみ
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-secondary filter-btn" data-filter="all">
+        すべて
+      </button>
+    </div>
+
     <div id="summaryList" class="d-flex flex-column gap-2 mb-3"></div>
 
     <div class="d-flex gap-2">
@@ -187,6 +203,8 @@
     let currentCoords = null;
     let userProfile = {};
     let isLeader = false;
+    let latestSummaryMembers = [];
+    let currentFilterMode = "actionRequired";
 
     const menu = document.getElementById("menu");
     const panels = document.querySelectorAll("form[id], #leaderView");
@@ -422,18 +440,73 @@
     }
 
     // 5. 代表者用：当日出欠・無断欠席データの取得と描画
+    const UNEXCUSED_STATUSES = new Set([
+      "無断欠席",
+      "無断遅刻"
+    ]);
+
+    const OVERDUE_STATUSES = new Set([
+      "連絡あり遅刻（期限後）",
+      "連絡あり欠席（期限後）",
+      "未着（遅刻連絡・期限後）"
+    ]);
+
+    function matchesFilter(status, mode) {
+      if (mode === "all") return true;
+      if (mode === "unexcusedOnly") return UNEXCUSED_STATUSES.has(status);
+      if (mode === "overdueOnly") return OVERDUE_STATUSES.has(status);
+      // 既定: 無断欠席・無断遅刻・期限後連絡のみ
+      return UNEXCUSED_STATUSES.has(status) || OVERDUE_STATUSES.has(status);
+    }
+
+    function updateFilterButtonStyles(mode) {
+      document.querySelectorAll("#summaryFilters .filter-btn").forEach((btn) => {
+        const isActive = btn.dataset.filter === mode;
+        btn.classList.toggle("active", isActive);
+        if (mode === "actionRequired") {
+          btn.className = isActive
+            ? "btn btn-sm btn-dark filter-btn active"
+            : btn.dataset.filter === "unexcusedOnly"
+              ? "btn btn-sm btn-outline-danger filter-btn"
+              : btn.dataset.filter === "overdueOnly"
+                ? "btn btn-sm btn-outline-warning text-dark filter-btn"
+                : "btn btn-sm btn-outline-secondary filter-btn";
+        } else {
+          if (btn.dataset.filter === "actionRequired") {
+            btn.className = isActive
+              ? "btn btn-sm btn-dark filter-btn active"
+              : "btn btn-sm btn-outline-dark filter-btn";
+          } else if (btn.dataset.filter === "unexcusedOnly") {
+            btn.className = isActive
+              ? "btn btn-sm btn-danger filter-btn active"
+              : "btn btn-sm btn-outline-danger filter-btn";
+          } else if (btn.dataset.filter === "overdueOnly") {
+            btn.className = isActive
+              ? "btn btn-sm btn-warning text-dark filter-btn active"
+              : "btn btn-sm btn-outline-warning text-dark filter-btn";
+          } else {
+            btn.className = isActive
+              ? "btn btn-sm btn-secondary filter-btn active"
+              : "btn btn-sm btn-outline-secondary filter-btn";
+          }
+        }
+      });
+    }
+
     async function loadDailySummary(targetDate) {
       if (!isLeader) return;
 
       const dateStr = targetDate || getTodayDateString();
       const statusEl = document.getElementById("summaryStatus");
       const countsEl = document.getElementById("summaryCounts");
+      const filtersEl = document.getElementById("summaryFilters");
       const listEl = document.getElementById("summaryList");
       const reloadBtn = document.getElementById("reloadSummaryBtn");
 
       statusEl.className = "alert alert-info py-2";
       statusEl.textContent = `${dateStr} の出欠データを集計中...`;
       countsEl.style.display = "none";
+      filtersEl.style.display = "none";
       listEl.innerHTML = "";
       reloadBtn.disabled = true;
 
@@ -461,11 +534,15 @@
         document.getElementById("countExcusedLate").textContent = c["連絡あり遅刻"] ?? 0;
         document.getElementById("countExcusedAbsent").textContent = c["連絡あり欠席"] ?? 0;
 
+        latestSummaryMembers = data.members || [];
         countsEl.style.display = "flex";
-        statusEl.className = "alert alert-success py-2";
-        statusEl.textContent = `${dateStr} の集計結果（対象: ${data.members ? data.members.length : 0}名）`;
+        filtersEl.style.display = "flex";
+        updateFilterButtonStyles(currentFilterMode);
 
-        renderSummaryList(data.members || [], listEl);
+        statusEl.className = "alert alert-success py-2";
+        statusEl.textContent = `${dateStr} の集計結果（名簿: ${latestSummaryMembers.length}名）`;
+
+        renderFilteredSummaryList();
       } catch (err) {
         statusEl.className = "alert alert-danger py-2";
         statusEl.textContent = "通信エラーにより集計を取得できませんでした。";
@@ -495,13 +572,22 @@
       }
     }
 
-    function renderSummaryList(members, listEl) {
-      if (members.length === 0) {
+    function renderFilteredSummaryList() {
+      const listEl = document.getElementById("summaryList");
+      if (!listEl) return;
+
+      if (latestSummaryMembers.length === 0) {
         listEl.innerHTML = `<div class="text-muted small">部員名簿にデータがありません。</div>`;
         return;
       }
 
-      listEl.innerHTML = members.map((m) => {
+      const filtered = latestSummaryMembers.filter((m) => matchesFilter(m.status, currentFilterMode));
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="text-muted small border rounded p-3 text-center">該当する部員はいません。</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((m) => {
         const badgeClass = getStatusBadgeClass(m.status);
         const details = [];
         if (m.recordDate) details.push(`出席: ${escapeHtml(m.recordDate)}`);
@@ -525,6 +611,14 @@
         `;
       }).join("");
     }
+
+    document.querySelectorAll("#summaryFilters .filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentFilterMode = btn.dataset.filter || "actionRequired";
+        updateFilterButtonStyles(currentFilterMode);
+        renderFilteredSummaryList();
+      });
+    });
 
     document.getElementById("reloadSummaryBtn").addEventListener("click", () => {
       loadDailySummary(document.getElementById("summaryDate").value);
