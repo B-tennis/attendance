@@ -108,7 +108,7 @@
   <!-- 代表者専用：当日出欠・無断欠席確認画面 -->
   <div id="leaderView" class="p-3 mx-auto" style="display:none; max-width:520px;">
     <h3>当日出欠・無断欠席確認</h3>
-    <p class="mb-2 small text-muted">基準時刻：18:30</p>
+    <p class="mb-2 small text-muted">連絡期限：18:00 ／ 練習開始：18:30</p>
 
     <div class="d-flex gap-2 mb-3">
       <input type="date" class="form-control" id="summaryDate" />
@@ -133,27 +133,39 @@
         </div>
       </div>
       <div class="col-4">
-        <div class="border rounded p-2 bg-light">
-          <div class="small">連絡あり遅刻</div>
-          <div class="fs-5 fw-bold" id="countExcusedLate">0</div>
-        </div>
-      </div>
-      <div class="col-4">
-        <div class="border rounded p-2 bg-primary-subtle">
+        <div class="border rounded p-2 bg-success-subtle">
           <div class="small">出席</div>
           <div class="fs-5 fw-bold" id="countAttend">0</div>
         </div>
       </div>
       <div class="col-4">
-        <div class="border rounded p-2 bg-secondary-subtle">
-          <div class="small">連絡あり欠席</div>
-          <div class="fs-5 fw-bold" id="countExcusedAbsent">0</div>
+        <div class="border rounded p-2 bg-warning-subtle">
+          <div class="small">期限後遅刻</div>
+          <div class="fs-5 fw-bold" id="countOverdueLate">0</div>
+        </div>
+      </div>
+      <div class="col-4">
+        <div class="border rounded p-2 bg-warning-subtle">
+          <div class="small">期限後欠席</div>
+          <div class="fs-5 fw-bold" id="countOverdueAbsent">0</div>
         </div>
       </div>
       <div class="col-4">
         <div class="border rounded p-2 bg-info-subtle">
           <div class="small">遅刻連絡のみ</div>
           <div class="fs-5 fw-bold" id="countLateOnly">0</div>
+        </div>
+      </div>
+      <div class="col-6">
+        <div class="border rounded p-2 bg-light">
+          <div class="small">連絡あり遅刻（期限内）</div>
+          <div class="fs-5 fw-bold" id="countExcusedLate">0</div>
+        </div>
+      </div>
+      <div class="col-6">
+        <div class="border rounded p-2 bg-light">
+          <div class="small">連絡あり欠席（期限内）</div>
+          <div class="fs-5 fw-bold" id="countExcusedAbsent">0</div>
         </div>
       </div>
     </div>
@@ -166,10 +178,10 @@
   </div>
 
   <script>
-    const LIFF_ID = "2013155383-MBThkcMY";
+    const LIFF_ID = "2013155383-fIHYENdk";
     const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbwQhoBG2BMcip3wlyIIRSgItUT-P9bjQkLqyFCdmOJrbk_QF6tMfCBsYiaBW0iAbBq9/exec";
-    const TARGET_LAT = 35.622840;
-    const TARGET_LNG = 139.386036;
+    const TARGET_LAT = 35.616637;
+    const TARGET_LNG = 139.378261;
     const ALLOWED_RADIUS_M = 100;
 
     let currentCoords = null;
@@ -437,12 +449,17 @@
         }
 
         const c = data.counts || {};
+        const overdueLateTotal =
+          (c["連絡あり遅刻（期限後）"] ?? 0) + (c["未着（遅刻連絡・期限後）"] ?? 0);
+
         document.getElementById("countUnexcusedAbsent").textContent = c["無断欠席"] ?? 0;
         document.getElementById("countUnexcusedLate").textContent = c["無断遅刻"] ?? 0;
-        document.getElementById("countExcusedLate").textContent = c["連絡あり遅刻"] ?? 0;
         document.getElementById("countAttend").textContent = c["出席"] ?? 0;
-        document.getElementById("countExcusedAbsent").textContent = c["連絡あり欠席"] ?? 0;
+        document.getElementById("countOverdueLate").textContent = overdueLateTotal;
+        document.getElementById("countOverdueAbsent").textContent = c["連絡あり欠席（期限後）"] ?? 0;
         document.getElementById("countLateOnly").textContent = c["未着（遅刻連絡あり）"] ?? 0;
+        document.getElementById("countExcusedLate").textContent = c["連絡あり遅刻"] ?? 0;
+        document.getElementById("countExcusedAbsent").textContent = c["連絡あり欠席"] ?? 0;
 
         countsEl.style.display = "flex";
         statusEl.className = "alert alert-success py-2";
@@ -462,6 +479,9 @@
         case "無断欠席":
           return "bg-danger";
         case "無断遅刻":
+        case "連絡あり遅刻（期限後）":
+        case "連絡あり欠席（期限後）":
+        case "未着（遅刻連絡・期限後）":
           return "bg-warning text-dark";
         case "未着（遅刻連絡あり）":
           return "bg-info text-dark";
@@ -485,7 +505,13 @@
         const badgeClass = getStatusBadgeClass(m.status);
         const details = [];
         if (m.recordDate) details.push(`出席: ${escapeHtml(m.recordDate)}`);
-        if (m.lateTime !== "" && m.lateTime !== undefined) details.push(`遅刻連絡: ${escapeHtml(String(m.lateTime))}分`);
+        if (m.lateTime !== "" && m.lateTime !== undefined) {
+          const sentInfo = m.lateSentAt ? `（送信: ${escapeHtml(m.lateSentAt)}）` : "";
+          details.push(`遅刻連絡: ${escapeHtml(String(m.lateTime))}分${sentInfo}`);
+        }
+        if (m.absentSentAt) {
+          details.push(`欠席送信: ${escapeHtml(m.absentSentAt)}`);
+        }
         if (m.comment) details.push(`理由: ${escapeHtml(m.comment)}`);
 
         return `
